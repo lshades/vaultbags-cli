@@ -96,6 +96,7 @@ const LIMITS = {
   txReads: 500, // one round trip each, so the tightest of them
   leaves: 100000, // hashed in memory rather than fetched, but still not endless
   jwksKeys: 20, // an issuer rotating keys publishes two or three, not hundreds
+  pqSignatures: 8, // one per published key; a rotation leaves two, not dozens
 };
 
 const tooLarge = (what, n, cap) => ({
@@ -1039,8 +1040,9 @@ export async function verifyDay(period, opts, checks = []) {
 // signature all cover the same text, and none of it was taken on trust.
 //
 // `testKey` ({ publicKey, fingerprint }) exists for the tests, which cannot
-// sign with the pinned key; the command never passes it.
-export async function verifyPq(kind, id, opts, { testKey = null } = {}) {
+// sign with the pinned key, and `now` for a year's books, which are checked
+// only once the year is over; the command passes neither.
+export async function verifyPq(kind, id, opts, { testKey = null, now = new Date() } = {}) {
   const checks = [];
   const fingerprint = testKey ? testKey.fingerprint : PQ_FINGERPRINT;
   const signatureValid = (m, s) => (testKey ? verifyWithKey(testKey.publicKey, m, s) : verifyPqSignature(m, s));
@@ -1069,21 +1071,42 @@ export async function verifyPq(kind, id, opts, { testKey = null } = {}) {
     checks.push(check("the signature returned is for the record asked about", "fail", `asked for ${kind} ${id}, got ${r?.kind} ${r?.id}`));
     return { verdict: VERDICT.FAILED, checks };
   }
-  if (r?.key?.fingerprint !== fingerprint) {
-    checks.push(check("signed by the key this tool pins", "fail", `the API names ${r?.key?.fingerprint ?? "no key"}`));
+  // The record carries one signature per published key (a rotation leaves the
+  // old one beside the new). Only the one made by the pinned key counts; the
+  // key is never taken from the response.
+  if (!Array.isArray(r?.signatures)) {
+    checks.push(check("the answer lists the record's signatures", "fail", "it carries no signatures list"));
     return { verdict: VERDICT.FAILED, checks };
   }
-  const memo = memoOfPqMessage(r.message);
+  if (r.signatures.length > LIMITS.pqSignatures) return tooLarge("signatures", r.signatures.length, LIMITS.pqSignatures);
+  const mine = r.signatures.filter((s) => s?.key?.fingerprint === fingerprint);
+  if (mine.length === 0) {
+    const others = r.signatures.map((s) => `${String(s?.key?.fingerprint ?? "?").slice(0, 16)}...`);
+    checks.push(
+      check(
+        "signed by the key this tool pins",
+        "unresolved",
+        `the record carries no signature by ${fingerprint.slice(0, 16)}...${others.length ? ` (it carries ${others.join(", ")})` : ""}; if VaultBags rotated its key, update this tool`
+      )
+    );
+    return { verdict: VERDICT.UNRESOLVED, checks, extra: { kind, id } };
+  }
+  if (mine.length > 1) {
+    checks.push(check("one signature by the pinned key", "fail", `the answer lists ${mine.length}; a record carries one per key`));
+    return { verdict: VERDICT.FAILED, checks };
+  }
+  const { message, signature } = mine[0];
+  const memo = typeof message === "string" ? memoOfPqMessage(message) : null;
   if (!memo || !memoNamesRecord(kind, id, memo)) {
     checks.push(check("the signed message is this record's stamp", "fail", "it names another record, or is not a stamp"));
     return { verdict: VERDICT.FAILED, checks };
   }
-  const sigOk = signatureValid(r.message, r.signature);
+  const sigOk = typeof signature === "string" && signatureValid(message, signature);
   checks.push(
     check(
       "SLH-DSA-SHA2-128f signature valid under the pinned key",
       sigOk ? "ok" : "fail",
-      sigOk ? `${fingerprint.slice(0, 16)}... over ${r.message}` : "the signature does not verify"
+      sigOk ? `${fingerprint.slice(0, 16)}... over ${message}` : "the signature does not verify"
     )
   );
   if (!sigOk) return { verdict: VERDICT.FAILED, checks };
@@ -1095,7 +1118,7 @@ export async function verifyPq(kind, id, opts, { testKey = null } = {}) {
         ? await verifyStrategy(id.slice(11), id.slice(0, 10), opts)
         : kind === "claims"
           ? await verifyDay(id, opts)
-          : await verifyReport(id, opts);
+          : await verifyReport(id, opts, now);
   checks.push(...record.checks);
   if (record.verdict === VERDICT.FAILED) return { verdict: VERDICT.FAILED, checks, extra: { kind, id } };
   const rebuilt = record.extra?.memo ?? null;

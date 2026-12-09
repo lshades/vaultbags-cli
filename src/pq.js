@@ -2,8 +2,8 @@
 // record's own verifier. Node's crypto only, no IO; unit-tested by
 // test/pq.test.mjs.
 //
-// Every record VaultBags stamps on Solana (a daily decision, a strategy's daily
-// decision, a day of claims, a month's or a year's books) is also signed with
+// Once VaultBags stamps a record on Solana (a daily decision, a strategy's daily
+// decision, a day of claims, a month's or a year's books), it signs it with
 // SLH-DSA-SHA2-128f (FIPS 205), NIST's hash-based signature standard, based
 // on SPHINCS+. The signed message is "vaultbags:pq:v1:" followed by the
 // memo the treasury stamped. The key is pinned in src/pinned.js, never read
