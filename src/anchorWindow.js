@@ -8,7 +8,8 @@
 // anchors (lib/claimAnchorCore), measured by the protocol on its whole history
 // (2026-09-29): every daily decision and strategy memo landed on the day it
 // governs (the latest 5.9 hours after midnight UTC), every claims root after its
-// day ended, every monthly report after its month closed.
+// day ended, every monthly report after its month closed. A year's report is
+// held to the same rule as a month's: stamped after the year closes.
 //
 // Unix seconds throughout. A window is { notBefore, notAfter?, span }.
 
@@ -37,6 +38,12 @@ export function afterMonthWindow(periodFirstDay) {
   const d = new Date(start * 1000);
   const next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) / 1000;
   return { notBefore: next, span: "after the month it closes" };
+}
+
+// A year's books close the year, so they can only be stamped after it.
+export function afterYearWindow(year) {
+  if (!Number.isInteger(year) || year < 1970 || year > 9999) return null;
+  return { notBefore: Date.UTC(year + 1, 0, 1) / 1000, span: "after the year it closes" };
 }
 
 // { state: "ok" | "fail" | "unresolved", detail }. A landing time the RPC did

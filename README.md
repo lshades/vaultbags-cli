@@ -26,6 +26,7 @@ vaultbags verify claim <tx>            # a holder payout, against the day's on-c
 vaultbags verify allocation [date]     # what the agent chose to buy, against its receipt
 vaultbags verify strategy <id> [date]  # one strategy's daily decision, against its receipt
 vaultbags verify report <YYYY-MM-01>   # a month's closed books, against their receipt
+vaultbags verify report <YYYY>         # a calendar year's closed books, against their receipt
 vaultbags verify reserves              # what the vault says it holds, against the chain
 vaultbags verify payouts [date]        # a day's payouts actually landed, asked of the chain
 vaultbags verify liquidity             # the protocol's own liquidity was added and locked on-chain

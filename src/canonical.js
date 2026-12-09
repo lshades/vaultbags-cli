@@ -172,6 +172,12 @@ export function monthlyPayload({ period, metrics }) {
   return { v: 1, kind: "monthly-report", period, metrics: metrics ?? null };
 }
 
+// Annual report receipt: the same, over a closed calendar year. The year is a
+// number in the payload and in the memo.
+export function annualPayload({ year, metrics }) {
+  return { v: 1, kind: "annual-report", year, metrics: metrics ?? null };
+}
+
 // ---------------------------------------------------------------------------
 // The memo each record implies
 //
@@ -190,6 +196,8 @@ export const decisionMemo = ({ date, weights, hash }) =>
 export const strategyMemo = ({ date, strategyKey, hash }) => `vaultbags:strategy:v1:${date}:${strategyKey}:${hash}`;
 
 export const monthlyMemo = ({ period, hash }) => `vaultbags:monthly:v1:${period}:${hash}`;
+
+export const annualMemo = ({ year, hash }) => `vaultbags:annual:v1:${year}:${hash}`;
 
 // The hash is always the last colon-separated field of the memo, whatever the
 // memo's shape, so reading it does not depend on counting fields.

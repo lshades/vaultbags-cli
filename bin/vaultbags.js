@@ -15,7 +15,7 @@ import { dirname, join } from "node:path";
 import { refuseSecretArgs, warnSecretEnv, strategyKeyCandidates, looksLikeSecretFile, REFUSAL_ADVICE } from "../src/keyguard.js";
 import { decodeSavedFile } from "../src/savedFile.js";
 import { verifyClaim, verifyAllocation, verifyStrategy, verifyReport, verifyReserves, verifyLatestDay, verifyPayouts,
-  verifyLiquidity, verifyReceipt, latestClosedMonth, exitCodeFor, VERDICT } from "../src/verify.js";
+  verifyLiquidity, verifyReceipt, latestClosedMonth, latestClosedYear, exitCodeFor, VERDICT } from "../src/verify.js";
 import { apiGet, apiPost, base, HttpError, DEFAULT_RPC, terminalSafe } from "../src/io.js";
 import { spawn } from "node:child_process";
 import { isWalletAddress, cacheKey, statusLineText, dueParts, refreshCache } from "../src/statusline.js";
@@ -321,14 +321,15 @@ async function cmdGet(tool, params) {
   return 0;
 }
 
-// verify all: the five checks in one run, for a cron job or a doubter.
+// verify all: every ledger check in one run, for a cron job or a doubter (the
+// latest closed year joins the five once the first year, 2026, is over).
 //
 // Each section renders exactly as its standalone command would, so the output
-// teaches the individual commands. The combined verdict is the WORST of the
-// five: one failed check fails the run, one unresolved read keeps it from
-// claiming success. A summary that averaged instead would be a summary that
-// hid things.
+// teaches the individual commands. The combined verdict is the WORST of them:
+// one failed check fails the run, one unresolved read keeps it from claiming
+// success. A summary that averaged instead would be a summary that hid things.
 async function cmdVerifyAll(render) {
+  const closedYear = latestClosedYear();
   const sections = [
     ["today's decision", () => verifyAllocation(new Date().toISOString().slice(0, 10), V)],
     ["latest claims day", () => verifyLatestDay(V)],
@@ -338,6 +339,7 @@ async function cmdVerifyAll(render) {
     // valid tree and still name a transaction the chain rejected.
     ["latest day's payouts landed", () => verifyPayouts(null, V)],
     [`monthly report ${latestClosedMonth()}`, () => verifyReport(latestClosedMonth(), V)],
+    ...(closedYear ? [[`annual report ${closedYear}`, () => verifyReport(String(closedYear), V)]] : []),
     ["reserves", () => verifyReserves(V)],
   ];
 
@@ -410,6 +412,7 @@ ${c.bold("Verify")} (recomputed here, anchor read from Solana)
   verify strategy <id> [date]    one vault strategy's daily pick, against its receipt
                                  (id: classic, growth, hard-money, income, or a 64-hex key)
   verify report <YYYY-MM-01>     a month's closed books, against their receipt
+  verify report <YYYY>           a calendar year's closed books, against their receipt
   verify reserves                what the vault says it holds, against the chain
   verify payouts [date]          a day's payouts actually landed, asked of the chain
   verify liquidity               the protocol's own liquidity was added and locked on-chain
@@ -417,7 +420,7 @@ ${c.bold("Verify")} (recomputed here, anchor read from Solana)
     [--body=<file>]              and that the saved response is what it delivered
     [--question=<file>]          and that the question in the file is the one it answered
                                  (an answer checked without its question is partly verified)
-  verify all                     the five ledger checks in one run, worst verdict wins
+  verify all                     every ledger check in one run, worst verdict wins
                                  (not liquidity: its verdict is partly-verified by design)
 
   --json                         any verify command, as machine-readable output
@@ -621,7 +624,9 @@ async function main() {
         return cmdVerifyAll(render);
       }
       if (sub === "report") {
-        if (!arg || !/^\d{4}-\d{2}-01$/.test(arg)) return usageError("verify report needs a month, like 2026-06-01");
+        if (!arg || !/^\d{4}(-\d{2}-01)?$/.test(arg)) {
+          return usageError("verify report needs a month, like 2026-06-01, or a year, like 2026");
+        }
         return render(await verifyReport(arg, V));
       }
       return usageError(`unknown: verify ${sub || ""}`.trim());

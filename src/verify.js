@@ -20,10 +20,12 @@ import {
   decisionPayload,
   strategyPayload,
   monthlyPayload,
+  annualPayload,
   claimsMemo,
   decisionMemo,
   strategyMemo,
   monthlyMemo,
+  annualMemo,
 } from "./canonical.js";
 import {
   apiGet,
@@ -38,7 +40,7 @@ import {
 } from "./io.js";
 import { decodeReceipt, verifyReceiptSignature, checkReceiptClaims, checkDelivery } from "./receipt.js";
 import { TREASURY, DAMM_V2_PROGRAM } from "./pinned.js";
-import { sameDayWindow, afterDayWindow, afterMonthWindow, landedInWindow } from "./anchorWindow.js";
+import { sameDayWindow, afterDayWindow, afterMonthWindow, afterYearWindow, landedInWindow } from "./anchorWindow.js";
 
 export const VERDICT = {
   VERIFIED: "verified",
@@ -579,7 +581,9 @@ export async function verifyReserves(opts) {
   return { verdict: VERDICT.VERIFIED, checks };
 }
 
-export async function verifyReport(period, opts) {
+// `period` is a month (its first day, YYYY-MM-01) or a calendar year (YYYY).
+export async function verifyReport(period, opts, now = new Date()) {
+  if (/^\d{4}$/.test(period)) return verifyYearReport(Number(period), opts, now);
   const checks = [];
   const r = await apiGet(`/api/reports/${encodeURIComponent(period)}`, opts);
   if (r?.error) {
@@ -621,6 +625,48 @@ export async function verifyReport(period, opts) {
   return { verdict: selfOk ? anchor : VERDICT.FAILED, checks, extra: { period: monthPeriod } };
 }
 
+
+// A closed calendar year, held to the same rules as a month: the books are
+// rebuilt here from the published metrics, hashed, and the hash must be in a
+// memo the treasury signed after the year was over. A year that is not over
+// yet has no books to check, which is said as such and asks nothing remote.
+async function verifyYearReport(year, opts, now) {
+  const checks = [];
+  if (now.getTime() < Date.UTC(year + 1, 0, 1)) {
+    checks.push(check("books are closed for that year", "pending", `${year} is not over yet; its books close on ${year + 1}-01-01 and are stamped after`));
+    return { verdict: VERDICT.NO_ANCHOR, checks, extra: { year } };
+  }
+  const r = await apiGet(`/api/reports/annual/${year}`, opts);
+  if (r?.error) {
+    return { verdict: VERDICT.FAILED, checks: [check("report is on record", "fail", r.error)] };
+  }
+  // Another year's books are just as well anchored.
+  if (r?.year !== year) {
+    return {
+      verdict: VERDICT.FAILED,
+      checks: [check("the report returned is for the year asked about", "fail", `asked for ${year}, got ${r?.year}`)],
+    };
+  }
+  // Rebuilt from the named fields, like a month: a payload padded with an
+  // extra key gains nothing.
+  const localHash = sha256(canonicalStringify(annualPayload({ year, metrics: r.payload?.metrics ?? null })));
+  const storedHash = r.receipt?.hash ?? null;
+  const receiptTx = r.receipt?.tx ?? null;
+  if (!storedHash || !receiptTx) {
+    checks.push(check("books are closed for that year", "ok", String(year)));
+    checks.push(check("anchor on-chain", "pending", "this year is not stamped yet"));
+    return { verdict: VERDICT.NO_ANCHOR, checks, extra: { year, localHash } };
+  }
+  const selfOk = localHash === storedHash;
+  checks.push(check("the published books hash to the published digest", selfOk ? "ok" : "fail", selfOk ? null : localHash));
+  const anchor = await checkAnchor(checks, {
+    receiptTx,
+    expectedMemo: annualMemo({ year, hash: localHash }),
+    apiSigner: r.expectedSigner ?? null,
+    window: afterYearWindow(year),
+  });
+  return { verdict: selfOk ? anchor : VERDICT.FAILED, checks, extra: { year } };
+}
 
 // Did a day's payouts actually land? Asked of YOUR node, not of the protocol.
 //
@@ -976,6 +1022,14 @@ export function latestClosedMonth(now = new Date()) {
   const m = now.getUTCMonth();
   const prev = new Date(Date.UTC(y, m - 1, 1));
   return prev.toISOString().slice(0, 10);
+}
+
+// The most recent calendar year whose books can be closed, or null before the
+// first one (2026) is over.
+export const FIRST_REPORT_YEAR = 2026;
+export function latestClosedYear(now = new Date()) {
+  const y = now.getUTCFullYear() - 1;
+  return y >= FIRST_REPORT_YEAR ? y : null;
 }
 
 // A paid call's receipt, checked in the order that keeps each step honest.
