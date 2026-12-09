@@ -1,4 +1,4 @@
-// The two identities a verdict depends on, pinned in this file rather than read
+// The identities a verdict depends on, pinned in this file rather than read
 // from vaultbags.app.
 //
 // An anchor is a memo, and a memo is free text any wallet can write. What makes
@@ -23,3 +23,10 @@ export const TREASURY = "Bd7PmDUuvpGjFvHmoi59YCLGvjsShXrsopebg8kjaDWG";
 
 // Meteora DAMM v2: the pool program that holds the protocol's locked position.
 export const DAMM_V2_PROGRAM = "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG";
+
+// The post-quantum key that signs every stamped record (SLH-DSA-SHA2-128f,
+// FIPS 205): its 32 raw bytes in base64 and their sha256. Copied by code from
+// lib/pqKeys.js in the VaultBags repository, the one owner, whose build fails
+// if this copy ever disagrees with it.
+export const PQ_PUBLIC_KEY = "1GG/Qxs0JFMztS11sp7vF0hhWtrX5MHDhtUZuPZOmSs=";
+export const PQ_FINGERPRINT = "750937b3c8d9d35b75b185154456adb2798aab48d34a934fff8326b7731daa15";

@@ -39,7 +39,8 @@ import {
   redact,
 } from "./io.js";
 import { decodeReceipt, verifyReceiptSignature, checkReceiptClaims, checkDelivery } from "./receipt.js";
-import { TREASURY, DAMM_V2_PROGRAM } from "./pinned.js";
+import { TREASURY, DAMM_V2_PROGRAM, PQ_FINGERPRINT } from "./pinned.js";
+import { pinnedKeyConsistent, pqVerifierAvailable, memoOfPqMessage, memoNamesRecord, verifyPqSignature, verifyWithKey } from "./pq.js";
 import { sameDayWindow, afterDayWindow, afterMonthWindow, afterYearWindow, landedInWindow } from "./anchorWindow.js";
 
 export const VERDICT = {
@@ -286,16 +287,17 @@ export async function verifyAllocation(date, opts) {
     check("the published decision hashes to the published digest", selfOk ? "ok" : "fail", selfOk ? null : localHash)
   );
 
+  const memo = decisionMemo({ date: d.date, weights: d.weights, hash: localHash });
   const anchor = await checkAnchor(checks, {
     receiptTx: d.receiptTx,
-    expectedMemo: decisionMemo({ date: d.date, weights: d.weights, hash: localHash }),
+    expectedMemo: memo,
     apiSigner: d.expectedSigner,
     window: sameDayWindow(d.date),
   });
   return {
     verdict: selfOk ? anchor : VERDICT.FAILED,
     checks,
-    extra: { date: d.date, weights: d.weights, receiptTx: d.receiptTx },
+    extra: { date: d.date, weights: d.weights, receiptTx: d.receiptTx, memo },
   };
 }
 
@@ -348,16 +350,17 @@ export async function verifyStrategy(id, date, opts) {
     check("the published decision hashes to the published digest", selfOk ? "ok" : "fail", selfOk ? null : localHash)
   );
 
+  const memo = strategyMemo({ date: d.date, strategyKey: d.strategyKey, hash: localHash });
   const anchor = await checkAnchor(checks, {
     receiptTx: d.receiptTx,
-    expectedMemo: strategyMemo({ date: d.date, strategyKey: d.strategyKey, hash: localHash }),
+    expectedMemo: memo,
     apiSigner: d.expectedSigner,
     window: sameDayWindow(d.date),
   });
   return {
     verdict: selfOk ? anchor : VERDICT.FAILED,
     checks,
-    extra: { date: d.date, strategyKey: d.strategyKey, presetId: d.presetId || null, receiptTx: d.receiptTx },
+    extra: { date: d.date, strategyKey: d.strategyKey, presetId: d.presetId || null, receiptTx: d.receiptTx, memo },
   };
 }
 
@@ -616,13 +619,14 @@ export async function verifyReport(period, opts, now = new Date()) {
   const selfOk = localHash === storedHash;
   checks.push(check("the published books hash to the published digest", selfOk ? "ok" : "fail", selfOk ? null : localHash));
 
+  const memo = monthlyMemo({ period: monthPeriod, hash: localHash });
   const anchor = await checkAnchor(checks, {
     receiptTx,
-    expectedMemo: monthlyMemo({ period: monthPeriod, hash: localHash }),
+    expectedMemo: memo,
     apiSigner: r.expectedSigner ?? null,
     window: afterMonthWindow(monthPeriod),
   });
-  return { verdict: selfOk ? anchor : VERDICT.FAILED, checks, extra: { period: monthPeriod } };
+  return { verdict: selfOk ? anchor : VERDICT.FAILED, checks, extra: { period: monthPeriod, memo } };
 }
 
 
@@ -659,13 +663,14 @@ async function verifyYearReport(year, opts, now) {
   }
   const selfOk = localHash === storedHash;
   checks.push(check("the published books hash to the published digest", selfOk ? "ok" : "fail", selfOk ? null : localHash));
+  const memo = annualMemo({ year, hash: localHash });
   const anchor = await checkAnchor(checks, {
     receiptTx,
-    expectedMemo: annualMemo({ year, hash: localHash }),
+    expectedMemo: memo,
     apiSigner: r.expectedSigner ?? null,
     window: afterYearWindow(year),
   });
-  return { verdict: selfOk ? anchor : VERDICT.FAILED, checks, extra: { year } };
+  return { verdict: selfOk ? anchor : VERDICT.FAILED, checks, extra: { year, memo } };
 }
 
 // Did a day's payouts actually land? Asked of YOUR node, not of the protocol.
@@ -979,11 +984,17 @@ export async function verifyLatestDay(opts) {
     };
   }
 
-  const day = await apiGet(`/api/proof/claims/${encodeURIComponent(latest.period)}`, opts);
+  return verifyDay(latest.period, opts, checks);
+}
+
+// One day's claims against the root the treasury stamped after that day: the
+// root is rebuilt here from every published claim of the day.
+export async function verifyDay(period, opts, checks = []) {
+  const day = await apiGet(`/api/proof/claims/${encodeURIComponent(period)}`, opts);
   const dayLeaves = day.leaves || [];
   if (dayLeaves.length > LIMITS.leaves) return tooLarge("claims", dayLeaves.length, LIMITS.leaves);
-  if (day?.period !== latest.period) {
-    checks.push(check("the day's claims are the day asked about", "fail", `asked for ${latest.period}, got ${day?.period}`));
+  if (day?.period !== period) {
+    checks.push(check("the day's claims are the day asked about", "fail", `asked for ${period}, got ${day?.period}`));
     return { verdict: VERDICT.FAILED, checks };
   }
   const rebuiltRes = tryHash(() => buildRoot(dayLeaves));
@@ -1006,13 +1017,97 @@ export async function verifyLatestDay(opts) {
     return { verdict: rootOk ? VERDICT.NO_ANCHOR : VERDICT.FAILED, checks, extra: { period: day.period } };
   }
 
+  const memo = claimsMemo({ period: day.period, count: dayLeaves.length, root: rebuilt });
   const anchor = await checkAnchor(checks, {
     receiptTx: day.receiptTx,
-    expectedMemo: claimsMemo({ period: day.period, count: dayLeaves.length, root: rebuilt }),
+    expectedMemo: memo,
     apiSigner: day.expectedSigner ?? null,
     window: afterDayWindow(day.period),
   });
-  return { verdict: rootOk ? anchor : VERDICT.FAILED, checks, extra: { period: day.period } };
+  return { verdict: rootOk ? anchor : VERDICT.FAILED, checks, extra: { period: day.period, memo } };
+}
+
+// A record's post-quantum signature, and the record itself.
+//
+// Two things must hold for "verified". First, the signature: SLH-DSA-SHA2-128f
+// by the key pinned in src/pinned.js (never the key the API names), over
+// "vaultbags:pq:v1:" plus a memo that names exactly this record. Second, that
+// memo is the record's stamp: the record's own verifier rebuilds the memo here
+// from the published record and reads it off Solana, signed by the pinned
+// treasury, landed at the time, and it must be the memo that was signed. So a
+// verified answer says the record, its on-chain stamp and its post-quantum
+// signature all cover the same text, and none of it was taken on trust.
+//
+// `testKey` ({ publicKey, fingerprint }) exists for the tests, which cannot
+// sign with the pinned key; the command never passes it.
+export async function verifyPq(kind, id, opts, { testKey = null } = {}) {
+  const checks = [];
+  const fingerprint = testKey ? testKey.fingerprint : PQ_FINGERPRINT;
+  const signatureValid = (m, s) => (testKey ? verifyWithKey(testKey.publicKey, m, s) : verifyPqSignature(m, s));
+  if (!pinnedKeyConsistent()) {
+    checks.push(check("the pinned key is the one its fingerprint names", "fail", "this copy of the tool is damaged; reinstall it"));
+    return { verdict: VERDICT.FAILED, checks };
+  }
+  if (!pqVerifierAvailable()) {
+    checks.push(
+      check("this Node verifies SLH-DSA", "unresolved", `Node ${process.version} cannot; SLH-DSA is in node:crypto from Node 24.8.0`)
+    );
+    return { verdict: VERDICT.UNRESOLVED, checks };
+  }
+
+  let r;
+  try {
+    r = await apiGet(`/api/pq/${kind}/${encodeURIComponent(id)}`, opts);
+  } catch (e) {
+    if (e?.status === 404) {
+      checks.push(check("post-quantum signature", "pending", "not signed yet: records are signed after they are stamped on Solana"));
+      return { verdict: VERDICT.NO_ANCHOR, checks, extra: { kind, id } };
+    }
+    throw e;
+  }
+  if (r?.kind !== kind || r?.id !== id) {
+    checks.push(check("the signature returned is for the record asked about", "fail", `asked for ${kind} ${id}, got ${r?.kind} ${r?.id}`));
+    return { verdict: VERDICT.FAILED, checks };
+  }
+  if (r?.key?.fingerprint !== fingerprint) {
+    checks.push(check("signed by the key this tool pins", "fail", `the API names ${r?.key?.fingerprint ?? "no key"}`));
+    return { verdict: VERDICT.FAILED, checks };
+  }
+  const memo = memoOfPqMessage(r.message);
+  if (!memo || !memoNamesRecord(kind, id, memo)) {
+    checks.push(check("the signed message is this record's stamp", "fail", "it names another record, or is not a stamp"));
+    return { verdict: VERDICT.FAILED, checks };
+  }
+  const sigOk = signatureValid(r.message, r.signature);
+  checks.push(
+    check(
+      "SLH-DSA-SHA2-128f signature valid under the pinned key",
+      sigOk ? "ok" : "fail",
+      sigOk ? `${fingerprint.slice(0, 16)}... over ${r.message}` : "the signature does not verify"
+    )
+  );
+  if (!sigOk) return { verdict: VERDICT.FAILED, checks };
+
+  const record =
+    kind === "decision"
+      ? await verifyAllocation(id, opts)
+      : kind === "strategy"
+        ? await verifyStrategy(id.slice(11), id.slice(0, 10), opts)
+        : kind === "claims"
+          ? await verifyDay(id, opts)
+          : await verifyReport(id, opts);
+  checks.push(...record.checks);
+  if (record.verdict === VERDICT.FAILED) return { verdict: VERDICT.FAILED, checks, extra: { kind, id } };
+  const rebuilt = record.extra?.memo ?? null;
+  if (rebuilt == null) {
+    checks.push(check("the signed memo is the one rebuilt here from the record", "unresolved", "the record's memo could not be rebuilt"));
+    return { verdict: record.verdict === VERDICT.VERIFIED ? VERDICT.UNRESOLVED : record.verdict, checks, extra: { kind, id } };
+  }
+  const same = rebuilt === memo;
+  checks.push(
+    check("the signed memo is the one rebuilt here from the record", same ? "ok" : "fail", same ? null : `rebuilt ${rebuilt}`)
+  );
+  return { verdict: same ? record.verdict : VERDICT.FAILED, checks, extra: { kind, id, memo } };
 }
 
 // The first day of the previous UTC month: the most recent month whose books

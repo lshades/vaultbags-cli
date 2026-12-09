@@ -17,7 +17,7 @@ npx vaultbags-cli <command>        # one-off, nothing installed
 npm i -g vaultbags-cli             # then just: vaultbags <command>
 ```
 
-Node 18 or newer. No configuration, no account, no key.
+Node 18 or newer (`verify pq` needs Node 24.8 or newer). No configuration, no account, no key.
 
 ## Verify
 
@@ -30,6 +30,7 @@ vaultbags verify report <YYYY>         # a calendar year's closed books, against
 vaultbags verify reserves              # what the vault says it holds, against the chain
 vaultbags verify payouts [date]        # a day's payouts actually landed, asked of the chain
 vaultbags verify liquidity             # the protocol's own liquidity was added and locked on-chain
+vaultbags verify pq <kind> <id>        # a record's post-quantum signature, then the record and its stamp
 vaultbags verify receipt <jwt>         # a paid call's signed receipt, then the payment it names, on-chain
 vaultbags verify receipt <jwt> --body=response.json --question=question.txt
                                        # ...and that the answer you saved is the one it delivered
@@ -38,6 +39,8 @@ vaultbags verify receipt <jwt> --body=response.json --question=question.txt
 `verify payouts` is the one that asks the question a holder actually cares about. The other checks prove a record is the one anchored on-chain; a payout can sit in a perfectly valid tree and still name a transaction the chain rejected. This takes the day's published claim set, pulls the signature out of every record and asks the chain the status of each. The protocol publishes its own count of this; the command deliberately does not use it, because a verifier that accepts the answer it was handed has verified nothing.
 
 `verify liquidity` answers the question asked of every token: whether the people behind it can pull the floor out. It takes the protocol's published liquidity record, and asks the chain about every transaction in it: that each deposit happened and was accepted, that in each lock the pool program itself RAN the instruction that makes a position permanent (read from the runtime's call stack in the logs, because any program or memo can print the instruction's name), and that all of them were signed by the wallet the record names. It comes back partly-verified on purpose. Whether the position holds withdrawable liquidity at this instant is a live account read that needs the pool program's layout, which this tool does not carry, so that one figure is shown as the protocol's own word, with the time the protocol says it read the position, and is deliberately not folded into the verdict. A verifier that counted someone else's assertion as its own pass would be worth less than no verifier.
+
+`verify pq` checks the second signature every stamped record carries. Each daily decision, strategy decision, day of claims and month's or year's books is signed with SLH-DSA-SHA2-128f (FIPS 205), NIST's hash-based signature standard, based on SPHINCS+ and chosen in NIST's post-quantum cryptography standardization, over `vaultbags:pq:v1:` followed by the memo the treasury stamped on Solana. The command verifies that signature with the key pinned in this tool (never the one the API names), refuses a message that names another record, then runs the record's own check (`verify allocation`, `verify strategy`, the day's claims root, or `verify report`), which rebuilds the memo from the published record and reads it off Solana; the rebuilt memo must be the one that was signed. Kinds and ids: `decision 2026-12-09`, `strategy 2026-12-09:<64-hex key>`, `claims 2026-12-08`, `monthly 2026-11-01`, `annual 2026`. Signatures are added after a record is stamped, so a record stamped minutes ago comes back not settled yet.
 
 `verify receipt` is for the paying side. Every response the paid lane settles on-chain carries an `X-X402-Receipt` header: a signed token naming the transaction, the payer, the amount, the destination wallet, the asset and the resource, with a unique id and an expiry. The command checks the signature against the key the issuer publishes at `/.well-known/jwks.json` (RS256 only; `alg: none` and HMAC are refused before any key is read), holds the claims to their own rules, and then asks the chain whether the transfer the receipt names landed where it says, for at least the amount it says, signed by the payer it says. The signature proves who issued the receipt; the chain proves the payment happened. It is the second that makes the verdict independent, so a receipt whose transaction this node cannot see comes back unresolved, not verified. The destination is also compared with the wallet the vault advertises live in its payment terms; when those cannot be read, the verdict is partial and says so. A receipt past its expiry (they are issued for an hour) is still checked in full, signature and payment, and comes back partly verified rather than failed: it was issued and the chain still says whether the payment happened, but a lapsed receipt no longer stands as a live proof, so it never reads as verified.
 

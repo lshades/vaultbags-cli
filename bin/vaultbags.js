@@ -15,7 +15,8 @@ import { dirname, join } from "node:path";
 import { refuseSecretArgs, warnSecretEnv, strategyKeyCandidates, looksLikeSecretFile, REFUSAL_ADVICE } from "../src/keyguard.js";
 import { decodeSavedFile } from "../src/savedFile.js";
 import { verifyClaim, verifyAllocation, verifyStrategy, verifyReport, verifyReserves, verifyLatestDay, verifyPayouts,
-  verifyLiquidity, verifyReceipt, latestClosedMonth, latestClosedYear, exitCodeFor, VERDICT } from "../src/verify.js";
+  verifyLiquidity, verifyReceipt, verifyPq, latestClosedMonth, latestClosedYear, exitCodeFor, VERDICT } from "../src/verify.js";
+import { isPqRecordId, PQ_KINDS } from "../src/pq.js";
 import { apiGet, apiPost, base, HttpError, DEFAULT_RPC, terminalSafe } from "../src/io.js";
 import { spawn } from "node:child_process";
 import { isWalletAddress, cacheKey, statusLineText, dueParts, refreshCache } from "../src/statusline.js";
@@ -416,6 +417,10 @@ ${c.bold("Verify")} (recomputed here, anchor read from Solana)
   verify reserves                what the vault says it holds, against the chain
   verify payouts [date]          a day's payouts actually landed, asked of the chain
   verify liquidity               the protocol's own liquidity was added and locked on-chain
+  verify pq <kind> <id>          a record's post-quantum signature, then the record and its stamp
+                                 (kind: decision, strategy, claims, monthly, annual;
+                                  id: 2026-12-09, 2026-12-09:<64-hex key>, 2026-11-01, 2026;
+                                  needs Node 24.8 or later)
   verify receipt <jwt>           a paid call's signed receipt, then the payment it names, on-chain
     [--body=<file>]              and that the saved response is what it delivered
     [--question=<file>]          and that the question in the file is the one it answered
@@ -468,6 +473,7 @@ const VERIFY_ARGUMENTS = {
   receipt: 1,
   all: 0,
   report: 1,
+  pq: 2,
 };
 
 async function main() {
@@ -628,6 +634,15 @@ async function main() {
           return usageError("verify report needs a month, like 2026-06-01, or a year, like 2026");
         }
         return render(await verifyReport(arg, V));
+      }
+      if (sub === "pq") {
+        const id = words[3] || "";
+        if (!PQ_KINDS.includes(arg || "") || !isPqRecordId(arg, id)) {
+          return usageError(
+            "verify pq needs a kind and an id: decision 2026-12-09, strategy 2026-12-09:<64-hex key>, claims 2026-12-08, monthly 2026-11-01, annual 2026"
+          );
+        }
+        return render(await verifyPq(arg, id, V));
       }
       return usageError(`unknown: verify ${sub || ""}`.trim());
     }
