@@ -232,7 +232,7 @@ export async function verifyClaim(tx, opts) {
   const rootOk = rebuilt != null && rebuilt === claim.root;
   checks.push(
     check(
-      `the whole day's root, rebuilt here from all ${dayLeaves.length} claims`,
+      `the whole day's root, rebuilt here from ${dayLeaves.length === 1 ? "its only claim" : `all ${dayLeaves.length} claims`}`,
       rootOk ? "ok" : "fail",
       rootOk ? null : rebuilt
     )
@@ -245,7 +245,7 @@ export async function verifyClaim(tx, opts) {
 
   if (!claim.stamped || !claim.receiptTx) {
     checks.push(check("anchor on-chain", "pending", "this day is not stamped yet; it stamps on the next daily cycle"));
-    return { verdict: recordsOk ? VERDICT.NO_ANCHOR : VERDICT.FAILED, checks, extra: { period: claim.period } };
+    return { verdict: recordsOk ? VERDICT.NO_ANCHOR : VERDICT.FAILED, checks, extra: { period: claim.period, leaf: claim.leaf } };
   }
 
   // The memo carries the day, the number of claims and the root, all three
@@ -258,7 +258,7 @@ export async function verifyClaim(tx, opts) {
     window: afterDayWindow(claim.period),
   });
   const verdict = recordsOk ? anchor : VERDICT.FAILED;
-  return { verdict, checks, extra: { period: claim.period, receiptTx: claim.receiptTx } };
+  return { verdict, checks, extra: { period: claim.period, receiptTx: claim.receiptTx, leaf: claim.leaf } };
 }
 
 export async function verifyAllocation(date, opts) {

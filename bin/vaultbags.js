@@ -21,6 +21,7 @@ import { apiGet, apiPost, base, HttpError, DEFAULT_RPC, terminalSafe } from "../
 import { spawn } from "node:child_process";
 import { isWalletAddress, cacheKey, statusLineText, dueParts, refreshCache } from "../src/statusline.js";
 import { readCache, writeCache, isLocked, tryLock, releaseLock, ownDir } from "../src/statuslineCache.js";
+import { receiptLines, xrayLines, afterHoursLines, walletLines } from "../src/read.js";
 
 // Every value that came from the API or the chain passes through this before a
 // person reads it (see terminalSafe): the colors are this tool's own, applied
@@ -207,6 +208,53 @@ async function cmdBrainVsFlat() {
   }
   console.log(c.dim("  Reported win or lose."));
   return 0;
+}
+
+// Lines from src/read.js, with this tool's own color.
+const TONE = { bold: c.bold, dim: c.dim, good: c.green, warn: c.yellow };
+const printLines = (lines) => {
+  for (const l of lines) console.log(l.tone ? TONE[l.tone](l.text) : l.text);
+};
+const optional = (p) => p.catch(() => null);
+
+// A claim, printed as a receipt and stamped by the chain. The amounts are the
+// ones in the record that was checked, never a separate answer; the date, the
+// value and the count are the vault's word and are said to be.
+async function cmdReceipt(tx, json) {
+  const [result, facts, refs] = await Promise.all([
+    verifyClaim(tx, V),
+    optional(apiGet(`/api/claim/receipt?tx=${encodeURIComponent(tx)}`, V)),
+    optional(apiGet("/api/rwa-refs", V)),
+  ]);
+  if (json) return printJson(result);
+  const leaf = result.extra?.leaf;
+  if (!leaf) return printChecks(result);
+  console.log("");
+  printLines(receiptLines({ tx, leaf, facts: facts?.claim, refs: facts?.refs ?? refs }));
+  console.log("");
+  return printChecks(result);
+}
+
+async function cmdXray(query) {
+  const d = await apiGet(`/api/agent/xray?query=${encodeURIComponent(query)}`, V);
+  printLines(xrayLines(d));
+  return d?.found ? 0 : 1;
+}
+
+async function cmdAfterHours() {
+  const d = await apiGet("/api/agent/after-hours", V);
+  printLines(afterHoursLines(d));
+  return d?.newYork ? 0 : 1;
+}
+
+async function cmdWallet(address) {
+  const [d, refs] = await Promise.all([
+    apiGet(`/api/claim/preview?wallet=${encodeURIComponent(address)}`, V),
+    optional(apiGet("/api/rwa-refs", V)),
+  ]);
+  const out = walletLines(address, d, refs);
+  printLines(out.lines);
+  return out.read ? 0 : 1;
 }
 
 async function cmdAsk(question) {
@@ -439,6 +487,12 @@ ${c.bold("Read")}
   treasury                       balances and value
   reserves                       the wallets holding them
   brain-vs-flat                  the daily line vs an even split, win or lose
+  receipt <tx>                   a holder's claim as a printed receipt, stamped by the chain
+                                 (runs verify claim; same exit codes, and --json)
+  wallet <address>               what an address has waiting to claim, in grams and shares
+  xray <mint or ticker>          a token's issuer: is this the published address, and what
+                                 can the issuer do to it (move, freeze, pause, tax, print)
+  after-hours                    the S&P 500 while New York is closed, measured
   ask "<question>"               the agent's free lane
 
 ${c.bold("Status line")}
@@ -476,6 +530,16 @@ const VERIFY_ARGUMENTS = {
   pq: 2,
 };
 
+// An option or an argument a command would otherwise drop without a word.
+// Only the option's name is echoed back, and only how many arguments.
+function onlyReads(name, argv, max, options = []) {
+  const rest = argv.slice(1);
+  const unknown = rest.find((a) => a.startsWith("-") && !options.includes(a));
+  if (unknown) return `${name}: unknown option ${t(unknown.split("=")[0])}`;
+  const extra = rest.filter((a) => !a.startsWith("-")).length - max;
+  return extra > 0 ? `${name} reads ${max === 0 ? "no argument" : "one argument"}; ${extra} more ${extra === 1 ? "was" : "were"} given` : null;
+}
+
 async function main() {
   const argv = process.argv.slice(2);
 
@@ -498,7 +562,11 @@ async function main() {
   // is still refused.
   const JWT_SHAPE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
   const signatureArgs =
-    cmd === "verify" && arg && (sub === "claim" || (sub === "receipt" && JWT_SHAPE.test(arg))) ? [arg] : [];
+    cmd === "receipt" && sub
+      ? [sub]
+      : cmd === "verify" && arg && (sub === "claim" || (sub === "receipt" && JWT_SHAPE.test(arg)))
+        ? [arg]
+        : [];
   // A strategy key has a private key's shape (see strategyKeyCandidates). It is
   // exempt only when the public list of strategies names it, and that list is
   // read first with a request that carries nothing that was typed, so a private
@@ -654,6 +722,30 @@ async function main() {
       return cmdReserves();
     case "brain-vs-flat":
       return cmdBrainVsFlat();
+    case "receipt": {
+      const extra = onlyReads("receipt", argv, 1, ["--json"]);
+      if (extra) return usageError(extra);
+      if (!sub) return usageError("receipt needs a claim's transaction signature");
+      if (JWT_SHAPE.test(sub)) return usageError("that is a paid call's receipt; check it with: vaultbags verify receipt <jwt>");
+      return cmdReceipt(sub, argv.includes("--json"));
+    }
+    case "xray": {
+      const extra = onlyReads("xray", argv, 1);
+      if (extra) return usageError(extra);
+      if (!sub) return usageError("xray needs a token's mint address or a certified ticker, like NVDAx");
+      return cmdXray(sub);
+    }
+    case "after-hours": {
+      const extra = onlyReads("after-hours", argv, 0);
+      if (extra) return usageError(extra);
+      return cmdAfterHours();
+    }
+    case "wallet": {
+      const extra = onlyReads("wallet", argv, 1);
+      if (extra) return usageError(extra);
+      if (!isWalletAddress(sub || "")) return usageError("wallet needs a public Solana address, never a key");
+      return cmdWallet(sub);
+    }
     case "ask": {
       const q = argv.slice(1).filter((a) => !a.startsWith("--")).join(" ").trim();
       if (!q) return usageError('ask needs a question, in quotes');
@@ -712,7 +804,7 @@ function finish(code) {
 // did not answer is not evidence against the vault, so it exits 3 like any
 // other unsettled verdict, never 1, which a script would read as "the chain
 // contradicts the claim". Other commands keep 1 for a failure.
-const failureCode = () => (process.argv[2] === "verify" ? 3 : 1);
+const failureCode = () => (process.argv[2] === "verify" || process.argv[2] === "receipt" ? 3 : 1);
 
 main()
   .then((code) => finish(code ?? 0))
@@ -725,7 +817,7 @@ main()
     if (process.argv.some((a) => a === "--json" || a.startsWith("--json="))) {
       const status = err instanceof HttpError ? err.status : undefined;
       const out =
-        process.argv[2] === "verify"
+        process.argv[2] === "verify" || process.argv[2] === "receipt"
           ? { verdict: VERDICT.UNRESOLVED, ok: false, checks: [{ label: "could not run", state: "unresolved", detail: message }] }
           : { ok: false, error: message, ...(status ? { status } : {}) };
       console.log(JSON.stringify(out, null, 2));

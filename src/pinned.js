@@ -30,3 +30,14 @@ export const DAMM_V2_PROGRAM = "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG";
 // if this copy ever disagrees with it.
 export const PQ_PUBLIC_KEY = "1GG/Qxs0JFMztS11sp7vF0hhWtrX5MHDhtUZuPZOmSs=";
 export const PQ_FINGERPRINT = "750937b3c8d9d35b75b185154456adb2798aab48d34a934fff8326b7731daa15";
+
+// The three assets a claim pays, by mint, with the decimals each mint stores its
+// amounts in. A receipt is printed from the claim record's raw units, so the
+// name beside an amount never comes from a response. Copied by code from
+// lib/constants.js in the VaultBags repository; the decimals are the mints' own,
+// read from Solana.
+export const ASSETS = {
+  "GoLDppdjB1vDTPSGxyMJFqdnj134yH6Prg9eqsGDiw6A": { key: "gold", name: "Gold", symbol: "GOLD", decimals: 6 },
+  "XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W": { key: "spyx", name: "S&P 500", symbol: "SPYx", decimals: 8 },
+  "A1KLoBrKBde8Ty9qtNQUtq3C2ortoC3u7twggz7sEto6": { key: "usdy", name: "US Treasuries", symbol: "USDY", decimals: 6 },
+};

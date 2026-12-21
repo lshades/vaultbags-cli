@@ -71,6 +71,10 @@ vaultbags allocation      # today's buy proportions and the reasoning
 vaultbags treasury        # balances and value
 vaultbags reserves        # the wallets holding them
 vaultbags brain-vs-flat   # the daily line vs a fixed even split, win or lose
+vaultbags receipt <tx>    # a holder's claim as a printed receipt, stamped by the chain
+vaultbags wallet <address>  # what an address has waiting to claim, in grams and shares
+vaultbags xray NVDAx      # is this the address the issuer publishes, and what can they do to it
+vaultbags after-hours     # the S&P 500 while New York is closed, measured
 vaultbags ask "how much has been paid to holders?"
 ```
 
