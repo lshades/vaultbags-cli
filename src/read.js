@@ -110,7 +110,9 @@ export function xrayLines(d) {
   if (d.certified) {
     out.push(line(`  the address its issuer publishes: ${t(d.certified.issuer)}${d.certified.underlying ? `, for ${t(d.certified.underlying)}` : ""}`, "good"));
   } else if (d.sameTickerAs) {
-    out.push(line(`  NOT the ${t(d.sameTickerAs.symbol)} that ${t(d.sameTickerAs.issuer)} publishes: it carries that ticker at another address`, "warn"));
+    const { symbol, issuer, by } = d.sameTickerAs;
+    const real = issuer === "VaultBags" ? "of VaultBags" : `that ${t(issuer) || "its issuer"} publishes`;
+    out.push(line(`  NOT the ${t(symbol)} ${real}: it ${by === "look" ? "is written to look like it" : "carries that ticker"} at another address`, "warn"));
     if (d.sameTickerAs.mint) out.push(line(`  the published one: ${t(d.sameTickerAs.mint)}`, "dim"));
   } else {
     out.push(line("  not in the registry of real-world assets VaultBags keeps", "dim"));

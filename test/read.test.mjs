@@ -107,6 +107,8 @@ test("a copy of a certified ticker is said to be a copy, with the published addr
   const out = text(xrayLines(xray({ certified: null, sameTickerAs: { symbol: "NVDAx", issuer: "Backed Finance", mint: "Real1111111111111111111111111111111111111111" } })));
   assert.match(out, /NOT the NVDAx that Backed Finance publishes/);
   assert.match(out, /the published one: Real1111/);
+  const ours = text(xrayLines(xray({ certified: null, sameTickerAs: { symbol: "$VAULT", issuer: "VaultBags", mint: "Real1111111111111111111111111111111111111111", by: "look" } })));
+  assert.match(ours, /NOT the \$VAULT of VaultBags: it is written to look like it at another address/);
   assert.doesNotMatch(out, /the address its issuer publishes/);
 });
 
