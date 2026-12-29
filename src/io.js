@@ -52,6 +52,12 @@ export function terminalSafe(value) {
   return String(value ?? "").replace(TERMINAL_UNSAFE, "");
 }
 
+// The same for text that stands on one line of a list of checks: a line break in
+// it would start what reads as another line of the list.
+export function terminalLine(value) {
+  return terminalSafe(value).replace(/\s+/g, " ").trim();
+}
+
 export class HttpError extends Error {
   // `detail` is the server's own reason when it gave one (the `error` field of
   // a JSON body), so a refused request says why instead of only its status.

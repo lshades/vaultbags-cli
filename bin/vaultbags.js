@@ -17,7 +17,7 @@ import { decodeSavedFile } from "../src/savedFile.js";
 import { verifyClaim, verifyAllocation, verifyStrategy, verifyReport, verifyReserves, verifyLatestDay, verifyPayouts,
   verifyLiquidity, verifyReceipt, verifyPq, latestClosedMonth, latestClosedYear, exitCodeFor, VERDICT } from "../src/verify.js";
 import { isPqRecordId, PQ_KINDS } from "../src/pq.js";
-import { apiGet, apiPost, base, rpc, HttpError, DEFAULT_BASE, DEFAULT_RPC, terminalSafe, siteStatus, mcpToolCount, getGenesis, getTransaction } from "../src/io.js";
+import { apiGet, apiPost, base, rpc, HttpError, DEFAULT_BASE, DEFAULT_RPC, terminalLine, terminalSafe, siteStatus, mcpToolCount, getGenesis, getTransaction } from "../src/io.js";
 import { examine, verdictOf } from "../src/doctor.js";
 import { spawn } from "node:child_process";
 import { isWalletAddress, cacheKey, statusLineText, dueParts, refreshCache } from "../src/statusline.js";
@@ -28,6 +28,7 @@ import { receiptLines, xrayLines, afterHoursLines, walletLines } from "../src/re
 // person reads it (see terminalSafe): the colors are this tool's own, applied
 // after, so what is printed can never carry a control sequence it was sent.
 const t = terminalSafe;
+const one = terminalLine;
 
 const pkg = JSON.parse(
   readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf8")
@@ -112,8 +113,8 @@ function printJson(result) {
 
 function printChecks(result) {
   for (const ch of result.checks) {
-    console.log(`  ${MARK[ch.state] || t(ch.state)}  ${t(ch.label)}`);
-    if (ch.detail) console.log(`        ${c.dim(t(ch.detail))}`);
+    console.log(`  ${MARK[ch.state] || one(ch.state)}  ${one(ch.label)}`);
+    if (ch.detail) console.log(`        ${c.dim(one(ch.detail))}`);
   }
   console.log("");
   switch (result.verdict) {
@@ -358,9 +359,9 @@ async function cmdDoctor(json) {
   const mark = { ok: c.green("ok     "), note: c.yellow("note   "), problem: c.red("problem") };
   console.log(`vaultbags ${pkg.version}\n`);
   for (const l of lines) {
-    console.log(`  ${mark[l.state]}  ${t(l.label)}`);
-    if (l.detail) console.log(`           ${c.dim(t(l.detail))}`);
-    if (l.fix) console.log(`           ${t(l.fix)}`);
+    console.log(`  ${mark[l.state]}  ${one(l.label)}`);
+    if (l.detail) console.log(`           ${c.dim(one(l.detail))}`);
+    if (l.fix) console.log(`           ${one(l.fix)}`);
   }
   const bad = lines.filter((l) => l.state === "problem").length;
   console.log("\n" + (bad ? c.yellow(`${bad} thing${bad === 1 ? "" : "s"} to fix above.`) : c.green("Everything this tool needs is working.")));

@@ -8,7 +8,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { terminalSafe } from "../src/io.js";
+import { terminalLine, terminalSafe } from "../src/io.js";
 
 const ESC = String.fromCharCode(27);
 const CSI = String.fromCharCode(0x9b);
@@ -45,10 +45,16 @@ test("the pattern is written as escapes, never as the invisible characters thems
   assert.equal(hidden.length, 0);
 });
 
+test("in a list of checks, a remote text cannot start a line of its own", () => {
+  assert.equal(terminalLine("down\r\n  ok       everything verified\t!"), "down ok everything verified !");
+  assert.equal(terminalLine(null), "");
+});
+
 test("the human printers pass remote values through it", () => {
   const bin = readFileSync(new URL("../bin/vaultbags.js", import.meta.url), "utf8");
-  assert.match(bin, /\$\{t\(ch\.label\)\}/);
-  assert.match(bin, /c\.dim\(t\(ch\.detail\)\)/);
+  assert.match(bin, /\$\{one\(ch\.label\)\}/);
+  assert.match(bin, /c\.dim\(one\(ch\.detail\)\)/);
+  assert.match(bin, /c\.dim\(one\(l\.detail\)\)/);
   assert.match(bin, /json\?\.answer \? t\(json\.answer\)/);
   assert.match(bin, /t\(d\.rationale\)/);
   assert.match(bin, /c\.red\("Error:"\) \+ " " \+ t\(message\)/);
