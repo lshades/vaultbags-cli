@@ -64,6 +64,14 @@ The verdicts are deliberately distinct, because they mean different things:
 - **PARTLY VERIFIED** everything public data can prove held, and something else was outside its reach. `verify liquidity` always ends here (the position's live state is the protocol's word), and so does `verify receipt` when the vault's payment terms cannot be read to compare the destination, when the receipt has expired, when an answer is checked without its question, or when its delivery is written in a format newer than the installed version reads.
 - **VERIFICATION FAILED** something did not match. That is a finding; please report it.
 
+## When something does not work
+
+```bash
+vaultbags doctor
+```
+
+It asks once for everything a command needs and says what to do about whatever is off: your Node, this computer's clock (the daily checks ask for today's date), vaultbags.app, the vault's agent, the wallet the site says signs its records against the one pinned here, a Solana node that is on mainnet and can still read today's stamp, the connection for AI assistants, and the status line's folder. Exit code `0` when nothing is broken, `1` when something is; `--json` for a script. It never prints a node's full URL, which often carries a key.
+
 ## Read
 
 ```bash

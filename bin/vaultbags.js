@@ -17,7 +17,8 @@ import { decodeSavedFile } from "../src/savedFile.js";
 import { verifyClaim, verifyAllocation, verifyStrategy, verifyReport, verifyReserves, verifyLatestDay, verifyPayouts,
   verifyLiquidity, verifyReceipt, verifyPq, latestClosedMonth, latestClosedYear, exitCodeFor, VERDICT } from "../src/verify.js";
 import { isPqRecordId, PQ_KINDS } from "../src/pq.js";
-import { apiGet, apiPost, base, HttpError, DEFAULT_RPC, terminalSafe } from "../src/io.js";
+import { apiGet, apiPost, base, rpc, HttpError, DEFAULT_BASE, DEFAULT_RPC, terminalSafe, siteStatus, mcpToolCount, getGenesis, getTransaction } from "../src/io.js";
+import { examine, verdictOf } from "../src/doctor.js";
 import { spawn } from "node:child_process";
 import { isWalletAddress, cacheKey, statusLineText, dueParts, refreshCache } from "../src/statusline.js";
 import { readCache, writeCache, isLocked, tryLock, releaseLock, ownDir } from "../src/statuslineCache.js";
@@ -332,6 +333,40 @@ async function cmdStatusline(wallet, refresh) {
 // release, exactly as a new free tool is listed with none.
 const isPaidOp = (op) => Boolean(op?.responses && Object.keys(op.responses).includes("402"));
 
+// What each command needs, asked once: this computer, the site and Solana.
+async function cmdDoctor(json) {
+  const lines = await examine({
+    nodeVersion: process.version,
+    now: () => Date.now(),
+    base: base(),
+    rpcUrl: rpc(),
+    defaults: { base: DEFAULT_BASE, rpc: DEFAULT_RPC },
+    site: () => siteStatus(V),
+    decision: () => apiGet(`/api/proof/decision/${new Date().toISOString().slice(0, 10)}`, V),
+    mcpTools: () => mcpToolCount(V),
+    genesis: getGenesis,
+    transaction: getTransaction,
+    cacheDir: ownDir,
+    wallet: (process.env.VB_WALLET || "").trim(),
+    isWallet: (w) => isWalletAddress(w) && !refuseSecretArgs([w]).refuse,
+  });
+  const verdict = verdictOf(lines);
+  if (json) {
+    console.log(JSON.stringify({ ok: verdict === "ok", version: pkg.version, checks: lines }, null, 2));
+    return verdict === "ok" ? 0 : 1;
+  }
+  const mark = { ok: c.green("ok     "), note: c.yellow("note   "), problem: c.red("problem") };
+  console.log(`vaultbags ${pkg.version}\n`);
+  for (const l of lines) {
+    console.log(`  ${mark[l.state]}  ${t(l.label)}`);
+    if (l.detail) console.log(`           ${c.dim(t(l.detail))}`);
+    if (l.fix) console.log(`           ${t(l.fix)}`);
+  }
+  const bad = lines.filter((l) => l.state === "problem").length;
+  console.log("\n" + (bad ? c.yellow(`${bad} thing${bad === 1 ? "" : "s"} to fix above.`) : c.green("Everything this tool needs is working.")));
+  return bad ? 1 : 0;
+}
+
 async function cmdTools() {
   const spec = await apiGet("/api/openapi", V);
   const paths = Object.keys(spec?.paths || {}).filter((p) => p.startsWith("/api/agent/"));
@@ -506,6 +541,9 @@ ${c.bold("Status line")}
 ${c.bold("Everything else")}
   tools                          list what the agent exposes, live
   get <tool> [--k=v]             call any of them, raw JSON
+  doctor                         is everything this tool needs working here: your Node, your
+                                 clock, vaultbags.app, Solana, and how to fix what is not
+                                 (--json too)
 
 ${c.bold("Environment")}
   VB_RPC     Solana RPC for the anchor reads (default ${DEFAULT_RPC})
@@ -770,6 +808,11 @@ async function main() {
       if (params.wallet == null && wallet && refuseSecretArgs([wallet]).refuse) return statuslineRefusal();
       if (wallet && !isWalletAddress(wallet)) return lineError("the wallet (--wallet= or VB_WALLET) must be a public Solana address, never a key");
       return cmdStatusline(wallet || null, argv.includes("--refresh"));
+    }
+    case "doctor": {
+      const extra = onlyReads("doctor", argv, 0, ["--json"]);
+      if (extra) return usageError(extra);
+      return cmdDoctor(argv.includes("--json"));
     }
     case "tools":
       return cmdTools();

@@ -143,6 +143,29 @@ export async function apiGetTerms(path, { version = "0.0.0" } = {}) {
   return { status: res.status, json: await res.json().catch(() => null) };
 }
 
+// For `doctor`: the site's own status with the time its server says it is, and
+// how many tools it offers an assistant.
+export async function siteStatus({ version = "0.0.0" } = {}) {
+  const started = Date.now();
+  let res;
+  try {
+    res = await fetch(`${base()}/api/status`, { headers: headers(version), signal: timeout() });
+  } catch (e) {
+    throw asReadable(e, base());
+  }
+  if (!res.ok) throw new HttpError(res.status, "/api/status");
+  // Age is how long ago a cache copied the answer; Date alone would then read
+  // as a server that is behind.
+  const said = Date.parse(res.headers.get("date") || "");
+  const age = Number(res.headers.get("age") || 0) * 1000;
+  return { ms: Date.now() - started, dateMs: said + (Number.isFinite(age) ? age : 0), status: await res.json().catch(() => null) };
+}
+
+export async function mcpToolCount({ version = "0.0.0" } = {}) {
+  const { json } = await apiPost("/api/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" }, { version });
+  return Array.isArray(json?.result?.tools) ? json.result.tools.length : 0;
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // One RPC call, retried while the failure still looks temporary.
@@ -213,6 +236,14 @@ async function rpcCall(method, params) {
     if (res.status < 500) return { body: null, status: res.status, throttled: false };
   }
   return { body: null, status: throttled ? 429 : 0, throttled };
+}
+
+/** The network an RPC serves, by the hash of its first block. */
+export async function getGenesis() {
+  const { body, status } = await rpcCall("getGenesisHash", []);
+  if (!body) throw new Error(status ? `it responded ${status}` : "it could not be reached");
+  if (body.error) throw new Error(String(body.error.message || "it refused the question"));
+  return body.result;
 }
 
 // Which token program each mint belongs to, read from the mint account itself.
